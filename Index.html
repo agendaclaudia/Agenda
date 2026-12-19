@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agenda</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f7fa}
+h2{margin:8px 0}
+.box{background:#fff;border-radius:10px;padding:10px;margin-bottom:12px}
+input,textarea,button{font-size:16px;padding:8px;margin:3px 0;width:100%;box-sizing:border-box}
+button{background:#2a7ae2;color:#fff;border:0;border-radius:8px}
+#cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.d{padding:8px 0;border-radius:6px;background:#eef}
+.d.has{background:#2a7ae2;color:#fff}
+.d.sel{outline:3px solid #f90}
+.ap{border-bottom:1px solid #ddd;padding:6px 0}
+.ap a{color:#2a7ae2}
+.del{width:auto;background:#c33;padding:4px 8px;float:right}
+</style></head><body>
+<div id="login" class="box" style="display:none"><h2>Accedi</h2>
+<input id="em" type="email" placeholder="Email">
+<input id="pw" type="password" placeholder="Password">
+<button onclick="entra()">Entra</button>
+<div id="err" style="color:#c33"></div></div>
+<div id="app" style="display:none">
+<h2>Agenda del mercoledì</h2>
+<div class="box"><b>Da chiamare oggi</b><div id="oggi"></div></div>
+<div class="box">
+<button onclick="mese(-1)">Mese prima</button>
+<h3 id="titolo" style="text-align:center"></h3>
+<div id="cal"></div>
+<button onclick="mese(1)">Mese dopo</button></div>
+<div class="box"><b id="giorno"></b><div id="lista"></div></div>
+<div class="box"><b>Nuovo appuntamento</b>
+<input id="nome" placeholder="Nome paziente">
+<input id="tel" type="tel" placeholder="Telefono">
+<input id="ora" type="time" value="15:00">
+<textarea id="nota" placeholder="Note (es. pulizia, controllo)"></textarea>
+<button onclick="aggiungi()">Salva nel giorno scelto</button>
+<button onclick="Notification.requestPermission()">Attiva notifiche</button>
+<button onclick="auth.signOut()" style="background:#888">Esci</button></div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+firebase.initializeApp({
+ apiKey:"AIzaSyDlZ_A1lzlABZH8U2rSseZ1qQ58xMFA5YM",
+ authDomain:"agenda-e48e6.firebaseapp.com",
+ projectId:"agenda-e48e6",
+ storageBucket:"agenda-e48e6.firebasestorage.app",
+ messagingSenderId:"960105448857",
+ appId:"1:960105448857:web:99201816066ef62d5e3f08"});
+const auth=firebase.auth(),db=firebase.firestore();
+let dati=[],v=new Date(),stop=null;
+const visti=JSON.parse(localStorage.visti||"[]");
+function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+let sel=iso(v);
+function entra(){err.textContent="";auth.signInWithEmailAndPassword(em.value,pw.value).catch(e=>err.textContent="Email o password non corretta")}
+auth.onAuthStateChanged(u=>{
+ login.style.display=u?"none":"block";app.style.display=u?"block":"none";
+ if(stop){stop();stop=null}
+ if(u)stop=db.collection("appuntamenti").onSnapshot(s=>{dati=s.docs.map(d=>({id:d.id,...d.data()}));disegna()})});
+function mese(n){v.setMonth(v.getMonth()+n);disegna()}
+function scegli(s){sel=s;disegna()}
+function aggiungi(){
+ const n=nome.value.trim();if(!n)return;
+ db.collection("appuntamenti").add({data:sel,ora:ora.value,nome:n,tel:tel.value,nota:nota.value});
+ nome.value=tel.value=nota.value=""}
+function togli(id){db.collection("appuntamenti").doc(id).delete()}
+function riga(a){return `<div class="ap"><button class="del" onclick="togli('${a.id}')">X</button><b>${a.ora}</b> ${a.nome}<br><a href="tel:${a.tel}">${a.tel}</a> ${a.nota}</div>`}
+function ordina(l){return l.sort((a,b)=>a.ora>b.ora?1:-1)}
+function disegna(){
+ const y=v.getFullYear(),m=v.getMonth();
+ titolo.textContent=v.toLocaleDateString("it-IT",{month:"long",year:"numeric"});
+ let h="";"LMMGVSD".split("").forEach(x=>h+=`<div><b>${x}</b></div>`);
+ const primo=(new Date(y,m,1).getDay()+6)%7;
+ for(let i=0;i<primo;i++)h+="<div></div>";
+ for(let g=1;g<=new Date(y,m+1,0).getDate();g++){
+  const s=iso(new Date(y,m,g));
+  h+=`<div class="d ${dati.some(a=>a.data==s)?"has":""} ${s==sel?"sel":""}" onclick="scegli('${s}')">${g}</div>`}
+ cal.innerHTML=h;
+ giorno.textContent="Appuntamenti del "+sel;
+ lista.innerHTML=ordina(dati.filter(a=>a.data==sel)).map(riga).join("")||"Nessuno";
+ oggi.innerHTML=ordina(dati.filter(a=>a.data==iso(new Date()))).map(riga).join("")||"Nessuno"}
+setInterval(()=>{const n=new Date(),t=iso(n);
+ dati.forEach(a=>{if(a.data==t&&!visti.includes(a.id)){
+  const d=new Date(t+"T"+a.ora);
+  if(d-n<1800000&&d-n>-600000){visti.push(a.id);localStorage.visti=JSON.stringify(visti);
+   const msg="Chiama "+a.nome+" alle "+a.ora;
+   if(Notification.permission=="granted")new Notification("Agenda",{body:msg});else alert(msg)}}})},30000);
+disegna();
+</script></body></html>
