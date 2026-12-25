@@ -3,18 +3,22 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agenda</title>
 <style>
-body{font-family:sans-serif;margin:0;padding:12px;background:#f4f7fa}
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f7fa;color:#111}
 h2{margin:8px 0}
 .box{background:#fff;border-radius:10px;padding:10px;margin-bottom:12px}
-input,textarea,button{font-size:16px;padding:8px;margin:3px 0;width:100%;box-sizing:border-box}
+input,select,textarea,button{font-size:16px;padding:8px;margin:3px 0;width:100%;box-sizing:border-box}
 button{background:#2a7ae2;color:#fff;border:0;border-radius:8px}
 #cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
 .d{padding:8px 0;border-radius:6px;background:#eef}
 .d.has{background:#2a7ae2;color:#fff}
 .d.sel{outline:3px solid #f90}
-.ap{border-bottom:1px solid #ddd;padding:6px 0}
+.ap{border-bottom:1px solid #ddd;padding:6px 0;overflow:hidden}
 .ap a{color:#2a7ae2}
-.del{width:auto;background:#c33;padding:4px 8px;float:right}
+.az{float:right;display:flex;gap:6px}
+.az button{width:auto;padding:6px 10px}
+.del{background:#c33}
+.wa{background:#0f7a5a;clear:both;display:block}
+.grigio{background:#888}
 </style></head><body>
 <div id="login" class="box" style="display:none"><h2>Accedi</h2>
 <input id="em" type="email" placeholder="Email">
@@ -30,14 +34,21 @@ button{background:#2a7ae2;color:#fff;border:0;border-radius:8px}
 <div id="cal"></div>
 <button onclick="mese(1)">Mese dopo</button></div>
 <div class="box"><b id="giorno"></b><div id="lista"></div></div>
-<div class="box"><b>Nuovo appuntamento</b>
+<div class="box" id="wabox" style="display:none"><b>Messaggio WhatsApp</b>
+<select id="tipo" onchange="testo()"><option value="promemoria">Promemoria</option><option value="conferma">Richiesta di conferma</option><option value="sposta">Spostamento</option><option value="richiama">Da ricontattare</option><option value="libero">Scrivo io</option></select>
+<textarea id="messaggio" rows="5"></textarea>
+<button class="wa" onclick="invia()">Apri WhatsApp</button>
+<button class="grigio" onclick="wabox.style.display='none'">Chiudi</button></div>
+<div class="box" id="modulo"><b id="titoloModulo">Nuovo appuntamento</b>
+<input id="quando" type="date" style="display:none">
 <input id="nome" placeholder="Nome paziente">
 <input id="tel" type="tel" placeholder="Telefono">
 <input id="ora" type="time" value="15:00">
 <textarea id="nota" placeholder="Note (es. pulizia, controllo)"></textarea>
-<button onclick="aggiungi()">Salva nel giorno scelto</button>
-<button onclick="Notification.requestPermission()">Attiva notifiche</button>
-<button onclick="auth.signOut()" style="background:#888">Esci</button></div>
+<button id="salva" onclick="salvaApp()">Salva nel giorno scelto</button>
+<button id="annulla" class="grigio" onclick="pulisci()" style="display:none">Annulla modifica</button>
+<button onclick="attiva()">Attiva notifiche</button>
+<button class="grigio" onclick="auth.signOut()">Esci</button></div>
 </div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -50,8 +61,8 @@ firebase.initializeApp({
  storageBucket:"agenda-e48e6.firebasestorage.app",
  messagingSenderId:"960105448857",
  appId:"1:960105448857:web:99201816066ef62d5e3f08"});
-const auth=firebase.auth(),db=firebase.firestore();
-let dati=[],v=new Date(),stop=null;
+const auth=firebase.auth(),db=firebase.firestore(),coll=db.collection("appuntamenti");
+let dati=[],v=new Date(),stop=null,inModifica=null;
 const visti=JSON.parse(localStorage.visti||"[]");
 function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
 let sel=iso(v);
@@ -59,15 +70,56 @@ function entra(){err.textContent="";auth.signInWithEmailAndPassword(em.value,pw.
 auth.onAuthStateChanged(u=>{
  login.style.display=u?"none":"block";app.style.display=u?"block":"none";
  if(stop){stop();stop=null}
- if(u)stop=db.collection("appuntamenti").onSnapshot(s=>{dati=s.docs.map(d=>({id:d.id,...d.data()}));disegna()})});
-function mese(n){v.setMonth(v.getMonth()+n);disegna()}
+ if(u)stop=coll.onSnapshot(s=>{dati=s.docs.map(d=>({id:d.id,...d.data()}));disegna()})});
+function mese(n){v.setDate(1);v.setMonth(v.getMonth()+n);disegna()}
 function scegli(s){sel=s;disegna()}
-function aggiungi(){
- const n=nome.value.trim();if(!n)return;
- db.collection("appuntamenti").add({data:sel,ora:ora.value,nome:n,tel:tel.value,nota:nota.value});
- nome.value=tel.value=nota.value=""}
-function togli(id){db.collection("appuntamenti").doc(id).delete()}
-function riga(a){return `<div class="ap"><button class="del" onclick="togli('${a.id}')">X</button><b>${a.ora}</b> ${a.nome}<br><a href="tel:${a.tel}">${a.tel}</a> ${a.nota}</div>`}
+function errore(){alert("Operazione non riuscita. Controlla la connessione e riprova.")}
+function salvaApp(){
+ const n=nome.value.trim();if(!n){alert("Scrivi il nome del paziente");return}
+ const a={data:inModifica?(quando.value||sel):sel,ora:ora.value,nome:n,tel:tel.value,nota:nota.value};
+ if(inModifica){
+  const i=visti.indexOf(inModifica),prima=dati.find(x=>x.id==inModifica);
+  if(i>-1&&prima&&(prima.data!=a.data||prima.ora!=a.ora)){visti.splice(i,1);localStorage.visti=JSON.stringify(visti)}
+  coll.doc(inModifica).update(a).catch(errore);
+  sel=a.data;v=new Date(a.data+"T12:00");
+ }else coll.add(a).catch(errore);
+ pulisci();disegna()}
+function modifica(id){
+ const a=dati.find(x=>x.id==id);if(!a)return;
+ inModifica=id;
+ quando.value=a.data;nome.value=a.nome;tel.value=a.tel||"";ora.value=a.ora;nota.value=a.nota||"";
+ quando.style.display=annulla.style.display="block";
+ titoloModulo.textContent="Modifica appuntamento";salva.textContent="Salva modifiche";
+ modulo.scrollIntoView({behavior:"smooth"})}
+function pulisci(){
+ inModifica=null;
+ nome.value=tel.value=nota.value="";ora.value="15:00";
+ quando.style.display=annulla.style.display="none";
+ titoloModulo.textContent="Nuovo appuntamento";salva.textContent="Salva nel giorno scelto"}
+function togli(id){
+ const a=dati.find(x=>x.id==id);
+ if(!a||!confirm("Eliminare l'appuntamento di "+a.nome+"?"))return;
+ if(id==inModifica)pulisci();
+ coll.doc(id).delete().catch(errore)}
+function pulito(t){return String(t||"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";")}
+function whatsapp(id){
+ const a=dati.find(x=>x.id==id);if(!a)return;
+ const t=String(a.tel||"").trim();let n=t.replace(/\D/g,"");
+ if(!n){alert("Manca il numero di telefono");return}
+ if(t.startsWith("+")){}else if(n.startsWith("00"))n=n.slice(2);else if(!(n.startsWith("39")&&n.length>=12))n="39"+n;
+ waDati={n,a};tipo.value="promemoria";testo();wabox.style.display="block";wabox.scrollIntoView({behavior:"smooth"})}
+let waDati=null;
+function testo(){
+ const a=waDati.a,g=new Date(a.data+"T12:00").toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long"}),q=g+" alle "+a.ora,c="Buongiorno, sono Claudia dello studio dentistico, ";
+ const m={promemoria:c+"volevo ricordarle l'appuntamento di "+q+".",
+  conferma:c+"può confermare l'appuntamento di "+q+"? Grazie.",
+  sposta:c+"dobbiamo spostare l'appuntamento di "+q+". Quando le andrebbe bene? Ci scusiamo per il disagio.",
+  richiama:c+"quando può, ci ricontatti per fissare un appuntamento. Grazie.",
+  libero:c};
+ messaggio.value=m[tipo.value]}
+function invia(){
+ window.open("https://wa.me/"+waDati.n+"?text="+encodeURIComponent(messaggio.value),"_blank");wabox.style.display="none"}
+function riga(a){return `<div class="ap"><div class="az"><button onclick="modifica('${a.id}')">Modifica</button><button class="del" onclick="togli('${a.id}')">X</button></div><b>${pulito(a.ora)}</b> ${pulito(a.nome)}<br><a href="tel:${pulito(a.tel)}">${pulito(a.tel)}</a> ${pulito(a.nota)}<button class="wa" onclick="whatsapp('${a.id}')">Scrivi su WhatsApp</button></div>`}
 function ordina(l){return l.sort((a,b)=>a.ora>b.ora?1:-1)}
 function disegna(){
  const y=v.getFullYear(),m=v.getMonth();
@@ -79,14 +131,17 @@ function disegna(){
   const s=iso(new Date(y,m,g));
   h+=`<div class="d ${dati.some(a=>a.data==s)?"has":""} ${s==sel?"sel":""}" onclick="scegli('${s}')">${g}</div>`}
  cal.innerHTML=h;
- giorno.textContent="Appuntamenti del "+sel;
+ giorno.textContent="Appuntamenti del "+sel.split("-").reverse().join("/");
  lista.innerHTML=ordina(dati.filter(a=>a.data==sel)).map(riga).join("")||"Nessuno";
  oggi.innerHTML=ordina(dati.filter(a=>a.data==iso(new Date()))).map(riga).join("")||"Nessuno"}
+function attiva(){if(window.Notification)Notification.requestPermission();else alert("Questo browser non supporta le notifiche")}
+function avvisa(msg){
+ try{if(window.Notification&&Notification.permission=="granted"){new Notification("Agenda",{body:msg});return}}catch(e){}
+ alert(msg)}
 setInterval(()=>{const n=new Date(),t=iso(n);
  dati.forEach(a=>{if(a.data==t&&!visti.includes(a.id)){
   const d=new Date(t+"T"+a.ora);
   if(d-n<1800000&&d-n>-600000){visti.push(a.id);localStorage.visti=JSON.stringify(visti);
-   const msg="Chiama "+a.nome+" alle "+a.ora;
-   if(Notification.permission=="granted")new Notification("Agenda",{body:msg});else alert(msg)}}})},30000);
+   avvisa("Chiama "+a.nome+" alle "+a.ora)}}})},30000);
 disegna();
 </script></body></html>
